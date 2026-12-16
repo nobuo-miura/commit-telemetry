@@ -137,6 +137,39 @@ func TestFetchLanguagesPublicOnly(t *testing.T) {
 	}
 }
 
+func TestUseForLanguages(t *testing.T) {
+	c, _ := newTestClient(t)
+	used := map[string][]string{}
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		kind := "件数"
+		if strings.Contains(string(body), "languages(") {
+			kind = "言語"
+		}
+		if token := r.Header.Get("Authorization"); !slices.Contains(used[kind], token) {
+			used[kind] = append(used[kind], token)
+		}
+		r.Header.Set("Authorization", "Bearer dummy") // 応答を模したサーバーが受け付ける値
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	c.UseForLanguages("languages")
+	// 言語の後に取得する月別の件数に、言語用のトークンが使われないことも確かめる
+	sections := stats.SectionTotal | stats.SectionCalendar | stats.SectionLanguages | stats.SectionMonths
+	if _, err := c.Fetch(t.Context(), "octocat", sections, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Bearer dummy"}; !slices.Equal(used["件数"], want) {
+		t.Errorf("件数に使ったトークン = %v, want %v", used["件数"], want)
+	}
+	if want := []string{"Bearer languages"}; !slices.Equal(used["言語"], want) {
+		t.Errorf("言語に使ったトークン = %v, want %v", used["言語"], want)
+	}
+}
+
 func TestFetchMonths(t *testing.T) {
 	c, _ := newTestClient(t)
 	s, err := c.Fetch(t.Context(), "octocat", stats.SectionMonths, false)

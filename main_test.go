@@ -18,7 +18,7 @@ func TestRunRejectsInvalidInput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := run(t.Context(), tt.user, t.TempDir(), tt.cards, tt.publicOnly, tt.token); err == nil {
+			if err := run(t.Context(), tt.user, t.TempDir(), tt.cards, tt.publicOnly, tokens{counts: tt.token}); err == nil {
 				t.Error("エラーにならない")
 			}
 		})

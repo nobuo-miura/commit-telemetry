@@ -50,4 +50,5 @@ jobs:
           ls -l "$CARDS"
           for card in contributions languages activity monthly; do
             grep -q "</svg>" "$CARDS/$card.svg"
+            grep -o "<desc.*</desc>" "$CARDS/$card.svg"
           done

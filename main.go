@@ -26,17 +26,24 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *user, *out, *names, *publicOnly, os.Getenv("GITHUB_TOKEN")); err != nil {
+	tokens := tokens{counts: os.Getenv("GITHUB_TOKEN"), languages: os.Getenv("LANGUAGES_TOKEN")}
+	if err := run(ctx, *user, *out, *names, *publicOnly, tokens); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, user, out, names, publicOnly, token string) error {
+// tokens は統計の読み取りに使うトークン。
+type tokens struct {
+	counts    string
+	languages string // 言語だけに使う。空なら counts を使う
+}
+
+func run(ctx context.Context, user, out, names, publicOnly string, tokens tokens) error {
 	if user == "" {
 		return errors.New("-user is required")
 	}
-	if token == "" {
+	if tokens.counts == "" {
 		return errors.New("GITHUB_TOKEN environment variable is not set")
 	}
 	cards, err := card.Select(names)
@@ -61,7 +68,10 @@ func run(ctx context.Context, user, out, names, publicOnly, token string) error 
 		items[i] = item{card: c, publicOnly: only}
 		needs[only] |= c.Needs
 	}
-	client := github.NewClient(github.DefaultEndpoint, token)
+	client := github.NewClient(github.DefaultEndpoint, tokens.counts)
+	if tokens.languages != "" {
+		client.UseForLanguages(tokens.languages)
+	}
 	for only, sections := range needs {
 		s, err := client.Fetch(ctx, user, sections, only)
 		if err != nil {

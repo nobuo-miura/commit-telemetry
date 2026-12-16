@@ -26,9 +26,9 @@ Language statistics cover repositories owned by the target user, excluding forks
 
 ### What the cards make public
 
-Anyone can view SVGs published to a public repository. If GitHub returns private contributions, `contributions.svg` shows the annual private count, and `activity.svg` and `monthly.svg` include those contributions in their daily and monthly totals. The counts available to the action depend on your [GitHub profile visibility settings and the read token’s permissions](https://docs.github.com/en/graphql/reference/users#contributionscollection).
+Anyone can view SVGs published to a public repository. If GitHub returns private contributions, `contributions.svg` shows the annual private count, and `activity.svg` and `monthly.svg` include those contributions in their daily and monthly totals. The counts available to the action depend on your [GitHub profile visibility settings](https://docs.github.com/en/graphql/reference/users#contributionscollection). If your profile does not show private contributions, they are not included in the counts.
 
-If the read token can access private repositories owned by the target user, `languages.svg` includes their languages in the breakdown. The SVGs expose aggregate statistics without repository names. To preview the output before sharing it, [generate the cards locally](#running-locally) or set `branch: ""` in the action and inspect the output in a later step.
+If the token set in `token` can access private repositories owned by the target user, `languages.svg` includes their languages in the breakdown. The SVGs expose aggregate statistics without repository names. To preview the output before sharing it, [generate the cards locally](#running-locally) or set `branch: ""` in the action and inspect the output in a later step.
 
 ## Usage
 
@@ -90,7 +90,7 @@ GitHub disables scheduled workflows in public repositories after 60 days without
 | `user` | Repository owner | GitHub username. In an organization-owned repository, set this to an individual account’s username. |
 | `cards` | All | Comma-separated cards to write, using the file names without `.svg`. |
 | `public-only` | None | Comma-separated cards that exclude private repositories, using the same names as `cards`. Use `all` for every card. |
-| `token` | `github.token` | Token used to read the statistics. |
+| `token` | `github.token` | Token used to read languages. Contribution counts are always read with the built-in `GITHUB_TOKEN`. |
 | `branch` | `output` | Branch to publish the cards to. If empty, the cards are generated but not published. |
 
 Set `branch: ""` to generate the cards without publishing them. You can omit `contents: write` in this mode. Give the action step `id: stats` to access the output directory from a later step in the same job using `${{ steps.stats.outputs.path }}`.
@@ -103,7 +103,7 @@ If a push fails, check that the job has `contents: write` and that the target br
 
 ### Limiting cards to public data
 
-By default, cards include the private data that the read token can access. To exclude it from specific cards, list them in `public-only`. In this example, `languages` includes everything the token can read, while `monthly` and `activity` cover public repositories only.
+By default, cards include any private data the action can retrieve. To exclude it from specific cards, list them in `public-only`. In this example, `languages` includes everything the action can retrieve, while `monthly` and `activity` cover public repositories only.
 
 ```yaml
         with:
@@ -125,7 +125,7 @@ With the built-in `GITHUB_TOKEN` in a public profile repository, the language ca
           token: ${{ secrets.STATS_TOKEN }}
 ```
 
-The action uses the `token` input to read statistics and the workflow’s built-in `GITHUB_TOKEN` to publish the cards.
+The action uses the `token` input only to read languages. Fine-grained personal access tokens can leave some activity out of the counts, so the action reads counts and publishes the cards with the workflow’s built-in `GITHUB_TOKEN`.
 
 ## Running locally
 

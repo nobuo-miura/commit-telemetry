@@ -227,14 +227,20 @@ type languagesUser struct {
 type Client struct {
 	endpoint string
 	token    string
-	http     *http.Client
-	now      func() time.Time
+	// languagesToken は言語の取得だけに使うトークン
+	languagesToken string
+	http           *http.Client
+	now            func() time.Time
 }
 
 // NewClient は指定したエンドポイントとトークンを使うクライアントを返す。
 func NewClient(endpoint, token string) *Client {
-	return &Client{endpoint: endpoint, token: token, http: &http.Client{Timeout: 30 * time.Second}, now: time.Now}
+	return &Client{endpoint: endpoint, token: token, languagesToken: token, http: &http.Client{Timeout: 30 * time.Second}, now: time.Now}
 }
+
+// UseForLanguages は、言語の取得だけに使うトークンを指定する。
+// 非公開リポジトリを読めるトークンでも、種類によっては一部の活動が件数から抜けるため、件数の取得とは分ける。
+func (c *Client) UseForLanguages(token string) { c.languagesToken = token }
 
 // Fetch は login の統計値のうち、sections で指定したものだけを取得する。
 // publicOnly が true の場合は、公開リポジトリの分だけを集計する。
@@ -449,6 +455,9 @@ func (c *Client) countPrivate(ctx context.Context, login string, b breakdown, p 
 // fetchLanguages は所有するリポジトリ（フォークを除く）の言語を取得する。
 // 公開分だけの場合を除き、トークンで読める非公開リポジトリを含む。
 func (c *Client) fetchLanguages(ctx context.Context, login string, s *stats.Stats) error {
+	reader := *c
+	reader.token = c.languagesToken
+	c = &reader
 	var repos []languageRepository
 	variables := map[string]any{"login": login}
 	if s.PublicOnly {

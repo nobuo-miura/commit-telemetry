@@ -13,10 +13,10 @@ inputs:
     description: Comma-separated cards to write (contributions, languages, activity, monthly). All cards if empty.
     default: ""
   public-only:
-    description: Comma-separated cards that exclude private repositories, or "all". By default, cards include the private data that the token can read.
+    description: Comma-separated cards that exclude private repositories, or "all". By default, cards include the private data that GitHub returns.
     default: ""
   token:
-    description: Token used to read statistics. Set a personal access token to include the languages of private repositories.
+    description: Token used to read languages. Set a personal access token to include private repositories. Contribution counts are always read with the workflow's built-in token.
     default: ${{ github.token }}
   branch:
     description: Dedicated branch for the cards. Its history is replaced with one commit when the generated SVGs change. If empty, the cards are generated but not published.
@@ -41,9 +41,10 @@ runs:
         INPUT_USER: ${{ inputs.user }}
         INPUT_CARDS: ${{ inputs.cards }}
         INPUT_PUBLIC_ONLY: ${{ inputs.public-only }}
-        GITHUB_TOKEN: ${{ inputs.token }}
+        GITHUB_TOKEN: ${{ github.token }}
+        LANGUAGES_TOKEN: ${{ inputs.token }}
       run: |
-        if [ -z "$GITHUB_TOKEN" ]; then
+        if [ -z "$LANGUAGES_TOKEN" ]; then
           echo "::error::The token input is empty. Check that the secret is set."
           exit 1
         fi
