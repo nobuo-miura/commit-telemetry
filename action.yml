@@ -1,0 +1,59 @@
+name: Commit Telemetry
+description: SVG stats cards for your GitHub profile
+author: nobuo-miura
+branding:
+  icon: activity
+  color: orange
+
+inputs:
+  user:
+    description: GitHub username
+    default: ${{ github.repository_owner }}
+  cards:
+    description: Comma-separated cards to write (contributions, languages, activity, monthly). All cards if empty.
+    default: ""
+  public-only:
+    description: Comma-separated cards that exclude private repositories, or "all". By default, cards include the private data that the token can read.
+    default: ""
+  token:
+    description: Token used to read statistics. Set a personal access token to include the languages of private repositories.
+    default: ${{ github.token }}
+  branch:
+    description: Dedicated branch for the cards. Its history is replaced with one commit when the generated SVGs change. If empty, the cards are generated but not published.
+    default: output
+
+outputs:
+  path:
+    description: Directory that contains the generated cards
+    value: ${{ steps.generate.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - id: generate
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        INPUT_USER: ${{ inputs.user }}
+        INPUT_CARDS: ${{ inputs.cards }}
+        INPUT_PUBLIC_ONLY: ${{ inputs.public-only }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        if [ -z "$GITHUB_TOKEN" ]; then
+          echo "::error::The token input is empty. Check that the secret is set."
+          exit 1
+        fi
+        out="$(mktemp -d "$RUNNER_TEMP/stats-cards.XXXXXX")"
+        go run . -user "$INPUT_USER" -cards "$INPUT_CARDS" -public-only "$INPUT_PUBLIC_ONLY" -out "$out"
+        echo "path=$out" >> "$GITHUB_OUTPUT"
+    - if: inputs.branch != ''
+      shell: bash
+      env:
+        CARDS_DIR: ${{ steps.generate.outputs.path }}
+        CARDS_BRANCH: ${{ inputs.branch }}
+        PUSH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/publish.sh"

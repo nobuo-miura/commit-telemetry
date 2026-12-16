@@ -1,0 +1,172 @@
+# Commit Telemetry
+
+[English](README.md) | [日本語](README.ja.md)
+
+A GitHub Action that turns your GitHub contributions and language stats into SVG cards. Generate the cards in your profile repository’s workflow and display them in your README. No server required.
+
+<p>
+  <img src="docs/monthly.svg" width="99%" alt="Monthly contributions">
+  <img src="docs/activity.svg" width="49%" alt="Activity">
+  <img src="docs/languages.svg" width="49%" alt="Language composition">
+  <img src="docs/contributions.svg" width="49%" alt="Contributions">
+</p>
+
+The images above are samples made with fictional data.
+
+## Cards
+
+| File | Contents |
+| --- | --- |
+| `contributions.svg` | Contributions in the last year, split into public and private. Contributions the API does not break down, such as discussions, are shown as `unclassified`. |
+| `languages.svg` | Calculates each language’s share of bytes in repositories with language data, then averages those shares with equal weight per repository. The dial shows the top seven languages and the combined share of the rest, with one tick per percentage point. |
+| `activity.svg` | Daily contributions over the last 18 weeks. Each column is a week, with Sunday at the top. |
+| `monthly.svg` | Contributions per month over the last 12 months, including the current one. Months follow UTC, and `NOW` on the right shows the current month so far. |
+
+Language statistics cover repositories owned by the target user, excluding forks.
+
+### What the cards make public
+
+Anyone can view SVGs published to a public repository. If GitHub returns private contributions, `contributions.svg` shows the annual private count, and `activity.svg` and `monthly.svg` include those contributions in their daily and monthly totals. The counts available to the action depend on your [GitHub profile visibility settings and the read token’s permissions](https://docs.github.com/en/graphql/reference/users#contributionscollection).
+
+If the read token can access private repositories owned by the target user, `languages.svg` includes their languages in the breakdown. The SVGs expose aggregate statistics without repository names. To preview the output before sharing it, [generate the cards locally](#running-locally) or set `branch: ""` in the action and inspect the output in a later step.
+
+## Usage
+
+The action reads statistics from GitHub.com.
+
+### 1. Add a workflow
+
+Add `.github/workflows/stats.yml` to the default branch of your [public profile repository](https://docs.github.com/en/account-and-profile/how-tos/profile-customization/managing-your-profile-readme) (`username/username`). The built-in `GITHUB_TOKEN` needs `contents: write` to publish to the branch used for cards.
+
+This example requires the `v1` tag to be available in `nobuo-miura/commit-telemetry`.
+
+```yaml
+name: Update stats cards
+
+on:
+  schedule:
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stats-cards
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: nobuo-miura/commit-telemetry@v1
+        with:
+          cards: monthly,activity,languages
+```
+
+This example schedules an update for `monthly`, `activity`, and `languages` every day at 18:17 UTC. `concurrency` keeps scheduled and manual runs from writing to the same branch at the same time. If several workflows publish to the same branch, use the same `group` in each.
+
+### 2. Run it once
+
+Open the **Actions** tab, select **Update stats cards**, and click **Run workflow**. After a successful run, the cards are on the `output` branch of the same repository.
+
+### 3. Add the cards to your README
+
+Replace every `USERNAME` in this example with your username and paste it into your profile README. If you set a different `branch`, replace `output` in the URLs as well.
+
+```html
+<p>
+  <img src="https://raw.githubusercontent.com/USERNAME/USERNAME/output/monthly.svg" width="99%" alt="Monthly contributions">
+  <img src="https://raw.githubusercontent.com/USERNAME/USERNAME/output/activity.svg" width="49%" alt="Activity">
+  <img src="https://raw.githubusercontent.com/USERNAME/USERNAME/output/languages.svg" width="49%" alt="Language composition">
+</p>
+```
+
+GitHub disables scheduled workflows in public repositories after 60 days without repository activity. [You can re-enable the workflow from the Actions tab.](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
+
+## Settings
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `user` | Repository owner | GitHub username. In an organization-owned repository, set this to an individual account’s username. |
+| `cards` | All | Comma-separated cards to write, using the file names without `.svg`. |
+| `public-only` | None | Comma-separated cards that exclude private repositories, using the same names as `cards`. Use `all` for every card. |
+| `token` | `github.token` | Token used to read the statistics. |
+| `branch` | `output` | Branch to publish the cards to. If empty, the cards are generated but not published. |
+
+Set `branch: ""` to generate the cards without publishing them. You can omit `contents: write` in this mode. Give the action step `id: stats` to access the output directory from a later step in the same job using `${{ steps.stats.outputs.path }}`.
+
+Use a dedicated branch for the cards. The action skips publishing if it generates the same set of SVGs with the same contents. When the set or its contents change, the action replaces the branch history with a single commit containing only the selected cards. If you remove a card from `cards`, its file disappears from the branch the next time the action publishes.
+
+Publishing fails if the target is the default branch or an existing branch whose latest commit lacks this action’s generated marker. If you already use `output` for something else, choose a branch name that does not exist yet.
+
+If a push fails, check that the job has `contents: write` and that the target branch’s protection settings or rulesets allow force pushes. A push can also fail if another run updated the branch first, which protects that update from being overwritten.
+
+### Limiting cards to public data
+
+By default, cards include the private data that the read token can access. To exclude it from specific cards, list them in `public-only`. In this example, `languages` includes everything the token can read, while `monthly` and `activity` cover public repositories only.
+
+```yaml
+        with:
+          cards: monthly,activity,languages
+          public-only: monthly,activity
+```
+
+These cards are labeled `public only`. The `contributions` card shows only the public count, without the public and private split. Contributions that the API does not identify as public, such as discussions, are excluded.
+
+### Including the languages of private repositories
+
+With the built-in `GITHUB_TOKEN` in a public profile repository, the language card covers public repositories. To include languages from private repositories you own:
+
+1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new). Set **Resource owner** to your account and select the private repositories to include. Choose **All repositories** if you want to include every private repository you own. Set repository permissions to read access for **Metadata**.
+2. Save it as a secret named `STATS_TOKEN` in your profile repository.
+3. Add this line under `with` in the workflow.
+
+```yaml
+          token: ${{ secrets.STATS_TOKEN }}
+```
+
+The action uses the `token` input to read statistics and the workflow’s built-in `GITHUB_TOKEN` to publish the cards.
+
+## Running locally
+
+Clone this repository, install the Go version in [go.mod](go.mod), and sign in to the [GitHub CLI](https://cli.github.com/). From the repository root, replace `USERNAME` with the GitHub username to look up and run the command below.
+
+```bash
+GITHUB_TOKEN=$(gh auth token) go run . -user USERNAME -cards monthly,activity,languages
+```
+
+The default output directory is `dist/`. Use `-out` to change it. Omit `-cards` to generate all cards. Use `-public-only` to list the cards that exclude private repositories. The command overwrites SVGs for the selected cards and leaves other files in the output directory. Run `go run . -h` to list the options.
+
+### Development checks
+
+After making changes, build, test, and lint from the repository root. See the [CI workflow](.github/workflows/ci.yml) for the `golangci-lint` version.
+
+```bash
+go build ./...
+go test -race ./...
+golangci-lint run
+```
+
+If you change the card design, regenerate the samples in `docs/` as well. They use fictional data, so no token is needed.
+
+```bash
+go run ./internal/sample
+```
+
+## Changing the text on the cards
+
+Text is converted to paths so that it looks the same everywhere. The Mincho font contains only the kanji currently in use, so using a new one causes an error. In that case, rebuild the subset from the original font with every character you need.
+
+```bash
+uvx --from fonttools pyftsubset ShipporiMinchoB1-ExtraBold.ttf --text="ALL CHARACTERS IN USE" --layout-features= \
+  --output-file=internal/card/fonts/ShipporiMinchoB1-ExtraBold-subset.ttf
+```
+
+## Credits
+
+- [Shippori Mincho B1](https://github.com/fontdasu/ShipporiMincho) ([SIL Open Font License 1.1](internal/card/fonts/OFL-ShipporiMinchoB1.txt))
+- [Geist](https://github.com/vercel/geist-font) ([SIL Open Font License 1.1](internal/card/fonts/OFL-Geist.txt))
+
+## License
+
+[MIT](LICENSE.md), except for the fonts in `internal/card/fonts/`, which are under the SIL Open Font License 1.1.
