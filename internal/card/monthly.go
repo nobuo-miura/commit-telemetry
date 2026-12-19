@@ -40,8 +40,8 @@ func smooth(x, y []float64) string {
 }
 
 // Monthly は月別のコントリビューション数を面グラフで描く。
-func Monthly(s stats.Stats) ([]byte, error) {
-	c, err := newCanvas(wideWidth)
+func Monthly(s stats.Stats, t Theme) ([]byte, error) {
+	c, err := newCanvas(wideWidth, t)
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +80,12 @@ func Monthly(s stats.Stats) ([]byte, error) {
 	}
 	curve := smooth(x, y)
 	c.raw(`<path d="M%s %sV%s%sV%sZ" fill="url(#area)"/>`, num(x[0]), num(bottom), num(y[0]), curve, num(bottom))
-	c.raw(`<path d="M%s %s%s" %s filter="url(#glow)"/>`, num(x[0]), num(y[0]), curve, stroke(colorGold, 2))
+	c.raw(`<path d="M%s %s%s" %s filter="url(#glow)"/>`, num(x[0]), num(y[0]), curve, stroke(t.accent, 2))
 
 	var desc strings.Builder
 	desc.WriteString("Contributions per month:")
 	for i, m := range s.Months {
-		label, color, dot := strings.ToUpper(m.Month.String()[:3]), colorMuted, colorGold
+		label, color, dot := strings.ToUpper(m.Month.String()[:3]), colorMuted, t.accent
 		if i == n-1 {
 			// 当月は途中の値なので、ほかの月と区別する
 			label, color, dot = "NOW", colorInk, colorInk

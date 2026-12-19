@@ -90,6 +90,7 @@ GitHub disables scheduled workflows in public repositories after 60 days without
 | `user` | Repository owner | GitHub username. In an organization-owned repository, set this to an individual account’s username. |
 | `cards` | All | Comma-separated cards to write, using the file names without `.svg`. |
 | `public-only` | None | Comma-separated cards that exclude private repositories, using the same names as `cards`. Use `all` for every card. |
+| `accent` | Gold | Accent color as a hex code, such as `"#5cc3d6"`. You can also set it per card. |
 | `token` | `github.token` | Token used to read languages. Contribution counts are always read with the built-in `GITHUB_TOKEN`. |
 | `branch` | `output` | Branch to publish the cards to. If empty, the cards are generated but not published. |
 
@@ -113,6 +114,29 @@ By default, cards include any private data the action can retrieve. To exclude i
 
 These cards are labeled `public only`. The `contributions` card shows only the public count, without the public and private split. Contributions that the API does not identify as public, such as discussions, are excluded.
 
+### Changing the accent color
+
+Use `accent` to replace the gold used for the monthly chart, the activity hexagons, the top language, and other highlights. The hexagon shades are derived from the color you choose. The red used for the annual count and the private box does not change.
+
+```yaml
+        with:
+          accent: "#5cc3d6"
+```
+
+To use different colors per card, list `card=color` pairs separated by commas. In this example, `monthly` is cyan, `activity` is green, and `languages`, which is not named, stays gold.
+
+```yaml
+          accent: "monthly=#5cc3d6,activity=#6fcf97"
+```
+
+Add one color without a card name to set the color for every card you did not name. In this example, `monthly` is green, while `activity` and `languages` are cyan.
+
+```yaml
+          accent: "#5cc3d6,monthly=#6fcf97"
+```
+
+In YAML, `#` can start a comment, so wrap the value in quotes. You can also omit the `#`, as in `5cc3d6`.
+
 ### Including the languages of private repositories
 
 With the built-in `GITHUB_TOKEN` in a public profile repository, the language card covers public repositories. To include languages from private repositories you own:
@@ -135,7 +159,7 @@ Clone this repository, install the Go version in [go.mod](go.mod), and sign in t
 GITHUB_TOKEN=$(gh auth token) go run . -user USERNAME -cards monthly,activity,languages
 ```
 
-The default output directory is `dist/`. Use `-out` to change it. Omit `-cards` to generate all cards. Use `-public-only` to list the cards that exclude private repositories. The command overwrites SVGs for the selected cards and leaves other files in the output directory. Run `go run . -h` to list the options.
+The default output directory is `dist/`. Use `-out` to change it. Omit `-cards` to generate all cards. Use `-public-only` to list the cards that exclude private repositories, and `-accent` to set the accent color. The command overwrites SVGs for the selected cards and leaves other files in the output directory. Run `go run . -h` to list the options.
 
 ### Development checks
 

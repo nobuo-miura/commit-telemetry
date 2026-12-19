@@ -17,7 +17,7 @@ import (
 func main() {
 	s := sample()
 	for _, c := range card.All() {
-		svg, err := c.Render(s)
+		svg, err := c.Render(s, card.DefaultTheme)
 		if err == nil {
 			err = os.WriteFile(filepath.Join("docs", c.File()), svg, 0o600)
 		}

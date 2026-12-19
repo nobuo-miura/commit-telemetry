@@ -36,7 +36,7 @@ func TestCardsAreValidXML(t *testing.T) {
 	for name, s := range cases {
 		for _, card := range All() {
 			t.Run(name+"/"+card.Name, func(t *testing.T) {
-				svg, err := card.Render(s)
+				svg, err := card.Render(s, DefaultTheme)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -57,7 +57,7 @@ func TestCardsAreValidXML(t *testing.T) {
 }
 
 func TestDescriptionHasValues(t *testing.T) {
-	svg, err := Contributions(sample())
+	svg, err := Contributions(sample(), DefaultTheme)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestDescriptionHasValues(t *testing.T) {
 func TestContributionsShowsUnclassified(t *testing.T) {
 	s := sample()
 	s.Unclassified = 5
-	svg, err := Contributions(s)
+	svg, err := Contributions(s, DefaultTheme)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestPublicOnlyIsStated(t *testing.T) {
 	s := sample()
 	s.PublicOnly = true
 	for _, card := range All() {
-		svg, err := card.Render(s)
+		svg, err := card.Render(s, DefaultTheme)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestPublicOnlyIsStated(t *testing.T) {
 }
 
 func TestMissingGlyphIsError(t *testing.T) {
-	c, err := newCanvas(width)
+	c, err := newCanvas(width, DefaultTheme)
 	if err != nil {
 		t.Fatal(err)
 	}

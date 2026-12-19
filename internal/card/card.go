@@ -26,29 +26,30 @@ const (
 	colorBorder = "#34343a"
 	colorInk    = "#fafafa"
 	colorMuted  = "#9f9fa9"
-	colorGold   = "#d5b465"
 	colorRed    = "#f0492c"
 	colorDigit  = "#ff6238"
 	colorBlue   = "#7b8ae6"
 )
 
 // sharedDefs は全カードで使うスタイルと効果。アニメーションは停止しても内容が読める範囲に限る。
-const sharedDefs = `<style>` +
-	`.pulse{animation:pulse 2.4s ease-in-out infinite}` +
-	`@keyframes pulse{50%{opacity:.5}}` +
-	`@media(prefers-reduced-motion:reduce){.pulse{animation:none}}` +
-	`</style><defs>` +
-	`<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 10L10 -2M-2 2L2 -2M6 10L10 6" stroke="` + colorRed + `" opacity=".55"/></pattern>` +
-	`<linearGradient id="edge"><stop stop-color="` + colorRed + `"/><stop offset="1" stop-color="` + colorRed + `" stop-opacity="0"/></linearGradient>` +
-	`<linearGradient id="area" x2="0" y2="1"><stop stop-color="` + colorGold + `" stop-opacity=".5"/><stop offset="1" stop-color="` + colorGold + `" stop-opacity=".08"/></linearGradient>` +
-	`<filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>` +
-	`</defs>`
+func sharedDefs(t Theme) string {
+	return `<style>` +
+		`.pulse{animation:pulse 2.4s ease-in-out infinite}` +
+		`@keyframes pulse{50%{opacity:.5}}` +
+		`@media(prefers-reduced-motion:reduce){.pulse{animation:none}}` +
+		`</style><defs>` +
+		`<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 10L10 -2M-2 2L2 -2M6 10L10 6" stroke="` + colorRed + `" opacity=".55"/></pattern>` +
+		`<linearGradient id="edge"><stop stop-color="` + colorRed + `"/><stop offset="1" stop-color="` + colorRed + `" stop-opacity="0"/></linearGradient>` +
+		`<linearGradient id="area" x2="0" y2="1"><stop stop-color="` + t.accent + `" stop-opacity=".5"/><stop offset="1" stop-color="` + t.accent + `" stop-opacity=".08"/></linearGradient>` +
+		`<filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>` +
+		`</defs>`
+}
 
 // Card はカード名、描画に必要なデータ、描画関数の組。
 type Card struct {
 	Name   string
 	Needs  stats.Section
-	Render func(stats.Stats) ([]byte, error)
+	Render func(stats.Stats, Theme) ([]byte, error)
 }
 
 // All は生成するカードの一覧を返す。
@@ -133,8 +134,8 @@ func (c *canvas) heading(en, jp, note string) {
 }
 
 // Contributions は直近1年のコントリビューション数を7セグメント表示で描く。
-func Contributions(s stats.Stats) ([]byte, error) {
-	c, err := newCanvas(width)
+func Contributions(s stats.Stats, t Theme) ([]byte, error) {
+	c, err := newCanvas(width, t)
 	if err != nil {
 		return nil, err
 	}
@@ -175,9 +176,6 @@ func (c *canvas) noSignal() {
 	c.strong(float64(c.width)/2, 150, 24, "NO SIGNAL", colorRed, middle, 0)
 }
 
-// heat は活動量の段階ごとの六角形の塗り。
-var heat = [5]string{"#1d1d21", "#3b3527", "#6f6140", "#a48c53", "#efcb74"}
-
 // heatLevel は件数を、期間内の最大値に対する段階（0〜4）に変換する。
 func heatLevel(count, peak int) int {
 	if count <= 0 || peak <= 0 {
@@ -187,8 +185,8 @@ func heatLevel(count, peak int) int {
 }
 
 // Activity は直近の日別コントリビューション数を六角形の格子で描く。
-func Activity(s stats.Stats) ([]byte, error) {
-	c, err := newCanvas(width)
+func Activity(s stats.Stats, t Theme) ([]byte, error) {
+	c, err := newCanvas(width, t)
 	if err != nil {
 		return nil, err
 	}
@@ -217,9 +215,9 @@ func Activity(s stats.Stats) ([]byte, error) {
 			lv := heatLevel(d.Count, peak)
 			edge := colorBorder
 			if lv > 1 {
-				edge = colorGold
+				edge = t.accent
 			}
-			attrs := outlined(heat[lv], edge)
+			attrs := outlined(t.heat[lv], edge)
 			if lv == 4 {
 				attrs += ` class="pulse"`
 			}
@@ -234,7 +232,7 @@ func Activity(s stats.Stats) ([]byte, error) {
 		c.strong(x+128, 242, 19, strconv.Itoa(value), color, end, 46)
 	}
 	stat(margin, "直近", "TOTAL", total, colorInk)
-	stat(176, "最大", "PEAK", peak, colorGold)
+	stat(176, "最大", "PEAK", peak, t.accent)
 	stat(330, "連続", "STREAK", s.Streak(), colorInk)
 	return c.render("Activity",
 		describe(s, fmt.Sprintf("%d contributions in the last %d weeks, peak %d per day, current streak %d days.", total, len(weeks), peak, s.Streak())))

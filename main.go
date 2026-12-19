@@ -22,12 +22,13 @@ func main() {
 	out := flag.String("out", "dist", "output directory for the SVG files")
 	names := flag.String("cards", "", "comma-separated cards to write (default all: "+card.Names()+")")
 	publicOnly := flag.String("public-only", "", `comma-separated cards that exclude private repositories, or "all"`)
+	accent := flag.String("accent", "", `accent color as a hex code such as "#5cc3d6", or per card such as "monthly=#5cc3d6,activity=#6fcf97" (default gold)`)
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	tokens := tokens{counts: os.Getenv("GITHUB_TOKEN"), languages: os.Getenv("LANGUAGES_TOKEN")}
-	if err := run(ctx, *user, *out, *names, *publicOnly, tokens); err != nil {
+	if err := run(ctx, *user, *out, *names, *publicOnly, *accent, tokens); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -39,12 +40,16 @@ type tokens struct {
 	languages string // 言語だけに使う。空なら counts を使う
 }
 
-func run(ctx context.Context, user, out, names, publicOnly string, tokens tokens) error {
+func run(ctx context.Context, user, out, names, publicOnly, accent string, tokens tokens) error {
 	if user == "" {
 		return errors.New("-user is required")
 	}
 	if tokens.counts == "" {
 		return errors.New("GITHUB_TOKEN environment variable is not set")
+	}
+	accents, err := card.ParseAccents(accent)
+	if err != nil {
+		return fmt.Errorf("-accent: %w", err)
 	}
 	cards, err := card.Select(names)
 	if err != nil {
@@ -65,7 +70,7 @@ func run(ctx context.Context, user, out, names, publicOnly string, tokens tokens
 	needs := map[bool]stats.Section{}
 	for i, c := range cards {
 		only := slices.ContainsFunc(public, func(p card.Card) bool { return p.Name == c.Name })
-		items[i] = item{card: c, publicOnly: only}
+		items[i] = item{card: c, publicOnly: only, theme: accents.For(c.Name)}
 		needs[only] |= c.Needs
 	}
 	client := github.NewClient(github.DefaultEndpoint, tokens.counts)
@@ -90,6 +95,7 @@ func run(ctx context.Context, user, out, names, publicOnly string, tokens tokens
 type item struct {
 	card       card.Card
 	publicOnly bool
+	theme      card.Theme
 	stats      stats.Stats
 }
 
@@ -99,7 +105,7 @@ type item struct {
 func write(items []item, out string) (err error) {
 	svgs := make([][]byte, len(items))
 	for i, it := range items {
-		if svgs[i], err = it.card.Render(it.stats); err != nil {
+		if svgs[i], err = it.card.Render(it.stats, it.theme); err != nil {
 			return fmt.Errorf("render %s: %w", it.card.File(), err)
 		}
 	}

@@ -7,8 +7,48 @@ import (
 	"github.com/nobuo-miura/commit-telemetry/internal/stats"
 )
 
-// languageColors は上位の言語に順に割り当てる色。残りの合計には colorMuted を使う。
-var languageColors = [7]string{colorGold, colorBlue, colorRed, "#6fcf97", "#c58be0", "#5cc3d6", "#e08a4a"}
+// languageCount は色を分けて表示する言語の数。残りの合計には otherColor の色を使う。
+const languageCount = 7
+
+// languageColors は2位以降の言語に順に割り当てる色の候補。1位には差し色を使う。
+// 差し色に近い色は区別しにくいため除き、末尾の候補で補う。
+var languageColors = []string{colorBlue, colorRed, "#6fcf97", "#c58be0", "#5cc3d6", "#e08a4a", DefaultTheme.accent, "#ff7eb6"}
+
+// languagePalette は上位の言語に順に割り当てる色を返す。
+func (t Theme) languagePalette() []string {
+	palette := []string{t.accent}
+	for _, color := range languageColors {
+		if len(palette) == languageCount {
+			break
+		}
+		if !similar(color, t.accent) {
+			palette = append(palette, color)
+		}
+	}
+	return palette
+}
+
+// colorOtherAlt は、差し色が colorMuted に近い場合に、残りの合計に使う色。
+const colorOtherAlt = "#62626b"
+
+// otherColor は残りの合計（OTHER）に使う色を返す。
+// 円では1位の直後に並ぶため、差し色と見分けられる灰色にする。
+func (t Theme) otherColor() string {
+	if similar(t.accent, colorMuted) {
+		return colorOtherAlt
+	}
+	return colorMuted
+}
+
+// similar は2つの色が見分けにくいほど近いかを返す。
+func similar(a, b string) bool {
+	ca, cb := rgb(a), rgb(b)
+	d := 0
+	for i := range ca {
+		d += (ca[i] - cb[i]) * (ca[i] - cb[i])
+	}
+	return d < 40*40 // 既定の配色で最も近い金色とオレンジ（約51）は区別できる
+}
 
 // allocate は割合の合計が total 個になるよう、端数の大きい順に切り上げて個数を割り当てる。
 func allocate(shares []stats.Share, total int) []int {
@@ -35,8 +75,8 @@ func allocate(shares []stats.Share, total int) []int {
 }
 
 // Languages は言語構成を、1目盛りを1%とする円形の計器と一覧で描く。
-func Languages(s stats.Stats) ([]byte, error) {
-	c, err := newCanvas(width)
+func Languages(s stats.Stats, t Theme) ([]byte, error) {
+	c, err := newCanvas(width, t)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +89,8 @@ func Languages(s stats.Stats) ([]byte, error) {
 		right  = width - margin
 	)
 	c.heading("LANGUAGES", "言語構成", scope(s, "Average share per repository"))
-	langs := s.TopLanguages(len(languageColors))
+	palette := t.languagePalette()
+	langs := s.TopLanguages(len(palette))
 	if len(langs) == 0 {
 		c.noSignal()
 		return c.render("Languages", "No language data.")
@@ -59,9 +100,9 @@ func Languages(s stats.Stats) ([]byte, error) {
 	tick := 0
 	for i, n := range allocate(langs, ticks) {
 		l := langs[i]
-		color := colorMuted
-		if i < len(languageColors) {
-			color = languageColors[i]
+		color := t.otherColor()
+		if i < len(palette) {
+			color = palette[i]
 		}
 		for range n {
 			// 真上から時計回りに並べる
@@ -80,7 +121,7 @@ func Languages(s stats.Stats) ([]byte, error) {
 		desc += fmt.Sprintf(" %s %.1f%%", l.Name, l.Ratio*100)
 	}
 	c.raw(`<circle cx="%s" cy="%s" r="52" %s/>`, num(cx), num(cy), stroke(colorBorder, 1))
-	c.label(cx, cy-12, 12, langs[0].Name, colorGold, middle, 84)
+	c.label(cx, cy-12, 12, langs[0].Name, t.accent, middle, 84)
 	c.strong(cx, cy+15, 27, fmt.Sprintf("%.1f%%", langs[0].Ratio*100), colorInk, middle, 88)
 	return c.render("Languages", describe(s, desc+"."))
 }

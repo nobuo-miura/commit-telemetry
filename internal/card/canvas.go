@@ -60,20 +60,21 @@ type textStyle struct {
 // canvas はSVG要素を書き込むバッファ。最初に発生したエラーを保持し、render で返す。
 type canvas struct {
 	width                    int
+	theme                    Theme
 	mincho, medium, semibold *typeface
 	b                        strings.Builder
 	buf                      sfnt.Buffer
 	err                      error
 }
 
-func newCanvas(width int) (*canvas, error) {
+func newCanvas(width int, theme Theme) (*canvas, error) {
 	mincho, err1 := parseFace(minchoTTF)
 	medium, err2 := parseFace(mediumTTF)
 	semibold, err3 := parseFace(semiboldTTF)
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return nil, err
 	}
-	return &canvas{width: width, mincho: mincho, medium: medium, semibold: semibold}, nil
+	return &canvas{width: width, theme: theme, mincho: mincho, medium: medium, semibold: semibold}, nil
 }
 
 // num は座標を小数第1位までの短い表記にする。
@@ -199,7 +200,7 @@ func (c *canvas) render(title, desc string) ([]byte, error) {
 	var out strings.Builder
 	fmt.Fprintf(&out, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-labelledby="t d">`, c.width, height, c.width, height)
 	fmt.Fprintf(&out, `<title id="t">%s</title><desc id="d">%s</desc>`, html.EscapeString(title), html.EscapeString(desc))
-	out.WriteString(sharedDefs)
+	out.WriteString(sharedDefs(c.theme))
 	fmt.Fprintf(&out, `<rect x="0.5" y="0.5" width="%d" height="%d" %s/>`, c.width-1, height-1, outlined(colorCard, colorBorder))
 	out.WriteString(c.b.String())
 	out.WriteString("</svg>\n")

@@ -19,7 +19,7 @@ func TestCountValues(t *testing.T) {
 }
 
 func TestContributionsCountsUpAllNumbers(t *testing.T) {
-	svg, err := Contributions(sample())
+	svg, err := Contributions(sample(), DefaultTheme)
 	if err != nil {
 		t.Fatal(err)
 	}
