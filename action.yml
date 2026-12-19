@@ -10,7 +10,7 @@ inputs:
     description: GitHub username
     default: ${{ github.repository_owner }}
   cards:
-    description: Comma-separated cards to write (contributions, languages, activity, monthly). All cards if empty.
+    description: Comma-separated cards to write (contributions, languages, activity, monthly, breakdown, streak). All cards if empty.
     default: ""
   public-only:
     description: Comma-separated cards that exclude private repositories, or "all". By default, cards include the private data that GitHub returns.

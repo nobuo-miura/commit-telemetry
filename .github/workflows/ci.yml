@@ -48,7 +48,7 @@ jobs:
           CARDS: ${{ steps.stats.outputs.path }}
         run: |
           ls -l "$CARDS"
-          for card in contributions languages activity monthly; do
+          for card in contributions languages activity monthly breakdown streak; do
             grep -q "</svg>" "$CARDS/$card.svg"
             grep -o "<desc.*</desc>" "$CARDS/$card.svg"
           done

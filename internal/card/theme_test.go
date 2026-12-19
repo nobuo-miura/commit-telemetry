@@ -195,7 +195,8 @@ func TestAccentIsUsedInEveryCard(t *testing.T) {
 			t.Fatalf("%s に共通の定義がない", card.Name)
 		}
 		used := strings.Contains(body, `fill="`+accent+`"`) || strings.Contains(body, `stroke="`+accent+`"`)
-		if want := card.Needs != stats.SectionTotal; used != want {
+		// 年間の合計の数字と非公開の枠は赤で描き、差し色は使わない
+		if want := card.Name != "contributions"; used != want {
 			t.Errorf("%s: 差し色で描いた要素がある = %t, want %t", card.Name, used, want)
 		}
 		switch card.Name {

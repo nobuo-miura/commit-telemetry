@@ -76,3 +76,93 @@ func TestPublic(t *testing.T) {
 		t.Errorf("Public() = %d, want 5", got)
 	}
 }
+
+func TestLongestStreak(t *testing.T) {
+	tests := []struct {
+		name  string
+		weeks [][]Day
+		want  int
+	}{
+		{"データなし", nil, 0},
+		{"週をまたぐ", [][]Day{week(0, 1, 1), week(1, 0, 1)}, 3},
+		{"途中の連続が最長", [][]Day{week(1, 1, 1, 0, 1, 1)}, 3},
+		{"活動なし", [][]Day{week(0, 0)}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (Stats{Weeks: tt.weeks}).LongestStreak(); got != tt.want {
+				t.Errorf("LongestStreak() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLastYear(t *testing.T) {
+	// 53週分（371日）のうち、直近365日より前の6日間だけ活動している
+	weeks := make([][]Day, 53)
+	for i := range weeks {
+		weeks[i] = week(0, 0, 0, 0, 0, 0, 0)
+	}
+	for d := range 6 {
+		weeks[0][d].Count = 1
+	}
+	s := Stats{Weeks: weeks}
+	if got := len(s.LastYear()); got != YearDays {
+		t.Errorf("len(LastYear()) = %d, want %d", got, YearDays)
+	}
+	if s.ActiveDays() != 0 || s.LongestStreak() != 0 {
+		t.Errorf("ActiveDays, LongestStreak = %d, %d, want 0, 0", s.ActiveDays(), s.LongestStreak())
+	}
+	// 現在の連続が直近365日より前から続いている場合は、その日数を最長とする
+	for _, w := range weeks {
+		for d := range w {
+			w[d].Count = 1
+		}
+	}
+	if s.ActiveDays() != YearDays || s.LongestStreak() != 371 {
+		t.Errorf("ActiveDays, LongestStreak = %d, %d, want %d, 371", s.ActiveDays(), s.LongestStreak(), YearDays)
+	}
+}
+
+func TestActiveDays(t *testing.T) {
+	if got := (Stats{Weeks: [][]Day{week(0, 2, 0), week(1, 5)}}).ActiveDays(); got != 3 {
+		t.Errorf("ActiveDays() = %d, want 3", got)
+	}
+}
+
+func TestKinds(t *testing.T) {
+	a := Kinds{Commits: 5, PullRequests: 4, Issues: 3, Reviews: 2, Repositories: 1}
+	b := Kinds{Commits: 1, PullRequests: 1, Issues: 1, Reviews: 1, Repositories: 1}
+	if got := a.Sum(); got != 15 {
+		t.Errorf("Sum() = %d, want 15", got)
+	}
+	if got, want := a.Sub(b), (Kinds{4, 3, 2, 1, 0}); got != want {
+		t.Errorf("Sub() = %+v, want %+v", got, want)
+	}
+	if got := a.Sub(b).Add(b); got != a {
+		t.Errorf("Add() = %+v, want %+v", got, a)
+	}
+}
+
+func TestStreakBeganBeforeYear(t *testing.T) {
+	// 53週分（371日）のうち、当日は0件で、前日までの365日連続で活動している
+	days := make([]Day, 371)
+	for i := 5; i < 370; i++ {
+		days[i].Count = 1
+	}
+	s := Stats{Weeks: [][]Day{days}}
+	if !s.StreakBeganBeforeYear() {
+		t.Error("直近365日より前から続く連続を検出しない")
+	}
+	if s.Streak() != 365 || s.LongestStreak() != 365 || s.ActiveDays() != 364 {
+		t.Errorf("Streak, LongestStreak, ActiveDays = %d, %d, %d, want 365, 365, 364", s.Streak(), s.LongestStreak(), s.ActiveDays())
+	}
+	// 当日も活動していれば、直近365日にちょうど収まる
+	days[5].Count, days[370].Count = 0, 1
+	if s.StreakBeganBeforeYear() {
+		t.Error("直近365日に収まる連続を、それより前からと判定した")
+	}
+	if got := (Stats{}).StreakBeganBeforeYear(); got {
+		t.Error("データなしで true になった")
+	}
+}

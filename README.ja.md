@@ -9,6 +9,8 @@ GitHubのコントリビューションや使用言語を、SVGカードにす�
   <img src="docs/activity.svg" width="49%" alt="Activity">
   <img src="docs/languages.svg" width="49%" alt="Language composition">
   <img src="docs/contributions.svg" width="49%" alt="Contributions">
+  <img src="docs/breakdown.svg" width="49%" alt="Breakdown">
+  <img src="docs/streak.svg" width="49%" alt="Streak">
 </p>
 
 画像は架空のデータで作った見本です。
@@ -21,12 +23,14 @@ GitHubのコントリビューションや使用言語を、SVGカードにす�
 | `languages.svg` | 言語データのある各リポジトリで言語別バイト数を構成比にし、リポジトリを同じ重みで平均します。上位7言語と残りの合計を、1目盛り1%の円形の計器で表示します。 |
 | `activity.svg` | 直近18週の日別コントリビューション数です。1列が1週間で、上が日曜日です。 |
 | `monthly.svg` | 当月を含む直近12か月の月別コントリビューション数です。月の区切りはUTCで、右端の `NOW` は当月の途中の値です。 |
+| `breakdown.svg` | 直近1年のコントリビューション数を、コミット・PR・Issue・レビュー・リポジトリ作成の種類別に表示します。トークンで読めず種類の分からない非公開分は `PRIVATE`、Discussionなど種類別の件数がないものは `OTHER` にまとめます。 |
+| `streak.svg` | 現在の連続活動日数と、直近365日の最長の連続日数、活動した日数です。下の帯は直近365日を並べたもので、最長の連続を差し色、現在の連続を赤で示します。現在の連続が直近365日より前から続いている場合は `streak began earlier` と表示し、最長の連続日数には365日に収まらない分も含めます。このため、最長の連続日数が活動した日数を上回ることがあります。取得できる最初の日まで連続が続いている場合は、それより前の日を確認できないため `streak may be longer` と表示します。 |
 
 言語は、対象ユーザーが所有するリポジトリのうち、フォークを除いて集計します。
 
 ### 公開されるデータ
 
-公開リポジトリに出力したSVGは誰でも閲覧できます。GitHubが非公開のコントリビューションを返す場合、`contributions.svg` には非公開分の年間件数が表示され、`activity.svg` と `monthly.svg` にはそれぞれ日別・月別の合計に含まれます。取得できる件数は、[GitHubプロフィールの公開設定](https://docs.github.com/ja/graphql/reference/users#contributionscollection)に依存します。プロフィールで非公開のコントリビューションを表示していない場合、非公開分は件数に含まれません。
+公開リポジトリに出力したSVGは誰でも閲覧できます。GitHubが非公開のコントリビューションを返す場合、`contributions.svg` には非公開分の年間件数が表示され、`activity.svg`、`monthly.svg`、`streak.svg` には日別・月別の件数に含まれます。`breakdown.svg` では、種類の分かる非公開分は各種類の件数に含まれ、残りは `PRIVATE` に表示されます。取得できる件数は、[GitHubプロフィールの公開設定](https://docs.github.com/ja/graphql/reference/users#contributionscollection)と、件数の取得に使うトークンの権限に依存します。プロフィールで非公開のコントリビューションを表示していない場合でも、トークンで読める非公開リポジトリの活動は件数に含まれます。Actionが件数の取得に使う標準の `GITHUB_TOKEN` で読めるのはワークフローを実行するリポジトリだけですが、`gh auth token` などで[ローカルで生成](#ローカルでの実行)する場合は、そのトークンで読める非公開リポジトリの活動も含まれます。非公開リポジトリの活動を確実に除くには、`public-only` を指定してください。
 
 対象ユーザーが所有する非公開リポジトリに `token` のトークンでアクセスできる場合、そのリポジトリの言語も `languages.svg` の構成比に含まれます。SVGにはリポジトリ名を含めず、集計値を出力します。公開前に内容を確かめるには、[ローカルで生成](#ローカルでの実行)するか、Actionに `branch: ""` を指定して後続のステップで出力を確認します。
 
@@ -112,7 +116,9 @@ jobs:
           public-only: monthly,activity
 ```
 
-対象のカードには `public only` と表示されます。`contributions` は公開・非公開の内訳がなくなり、公開分の件数だけになります。Discussionなど、公開かどうかをAPIから確定できない件数は含めません。
+対象のカードには `public only` と表示されます。`contributions` は公開・非公開の内訳がなくなり、公開分の件数だけになります。Discussionなど、公開かどうかをAPIから確定できない件数は含めません。`breakdown` は公開リポジトリだと確定できた種類別の件数だけになり、`PRIVATE` と `OTHER` は表示しません。
+
+`streak` を公開分だけにすると、直近365日の活動した日をすべて1日ずつ数え直すため、APIの呼び出しが増えます。それより前の日は、現在の連続が続いている日だけを数え直します。数え直す日のうち、1日に100を超えるリポジトリで同じ種類の活動をした日があると、公開分を確定できないためエラーになります。
 
 ### 差し色を変える
 

@@ -37,6 +37,12 @@ const countFields = `
       pullRequestReviewContributionsByRepository(maxRepositories: 100) { repository { isPrivate } contributions { totalCount } }
       repositoryContributions(first: 100) { nodes { repository { isPrivate } } }`
 
+// splitFields は、期間を分けて取得し直すときの項目。
+// 合計と種類の分からない非公開分も、種類別の件数と同じ時点で取得する。
+const splitFields = countFields + `
+      restrictedContributionsCount
+      contributionCalendar { totalContributions }`
+
 const totalQuery = `query($login: String!) {
   user(login: $login) {
     contributionsCollection {` + countFields + `
@@ -127,28 +133,29 @@ type breakdown struct {
 	} `json:"repositoryContributions"`
 }
 
-// private は、トークンで読める非公開リポジトリの件数を数える。
+// private は、トークンで読める非公開リポジトリの件数を種類別に数える。
 // 一覧が上限で切れていて数えきれない場合は ok が false になる。
-func (b breakdown) private() (n int, ok bool) {
+func (b breakdown) private() (n stats.Kinds, ok bool) {
 	ok = true
 	for _, kind := range []struct {
 		list  byRepository
 		total int
+		count *int
 	}{
-		{b.CommitsByRepo, b.Commits},
-		{b.PullsByRepo, b.Pulls},
-		{b.IssuesByRepo, b.Issues},
-		{b.ReviewsByRepo, b.Reviews},
+		{b.CommitsByRepo, b.Commits, &n.Commits},
+		{b.PullsByRepo, b.Pulls, &n.PullRequests},
+		{b.IssuesByRepo, b.Issues, &n.Issues},
+		{b.ReviewsByRepo, b.Reviews, &n.Reviews},
 	} {
 		listed, private := kind.list.sum()
 		if len(kind.list) >= listLimit && listed < kind.total {
 			ok = false
 		}
-		n += private
+		*kind.count = private
 	}
 	for _, r := range b.NewRepositories.Nodes {
 		if r.Repository.Private {
-			n++
+			n.Repositories++
 		}
 	}
 	if listed := len(b.NewRepositories.Nodes); listed >= listLimit && listed < b.Repositories {
@@ -157,9 +164,29 @@ func (b breakdown) private() (n int, ok bool) {
 	return n, ok
 }
 
-// known は種類の分かっている件数の合計を返す。
-func (b breakdown) known() int {
-	return b.Commits + b.Pulls + b.Issues + b.Reviews + b.Repositories
+// kinds は種類別の件数を返す。
+func (b breakdown) kinds() stats.Kinds {
+	return stats.Kinds{Commits: b.Commits, PullRequests: b.Pulls, Issues: b.Issues, Reviews: b.Reviews, Repositories: b.Repositories}
+}
+
+// periodCounts は1つの期間の件数。
+type periodCounts struct {
+	breakdown
+	Restricted int `json:"restrictedContributionsCount"`
+	Calendar   struct {
+		Total int `json:"totalContributions"`
+	} `json:"contributionCalendar"`
+}
+
+// split は、期間の件数を公開・非公開に分けた結果。
+type split struct {
+	public, private stats.Kinds
+	restricted      int // 種類の分からない非公開分
+	total           int // 種類別の件数がないものも含めた合計
+}
+
+func (a split) add(b split) split {
+	return split{a.public.Add(b.public), a.private.Add(b.private), a.restricted + b.restricted, a.total + b.total}
 }
 
 type week struct {
@@ -250,8 +277,12 @@ func (c *Client) Fetch(ctx context.Context, login string, sections stats.Section
 		section stats.Section
 		fetch   func(context.Context, string, *stats.Stats) error
 	}{
-		{stats.SectionTotal, c.fetchTotal},
-		{stats.SectionCalendar, c.fetchCalendar},
+		{stats.SectionTotal | stats.SectionKinds, func(ctx context.Context, login string, s *stats.Stats) error {
+			return c.fetchTotal(ctx, login, s, sections&stats.SectionTotal != 0)
+		}},
+		{stats.SectionCalendar | stats.SectionCalendarYear, func(ctx context.Context, login string, s *stats.Stats) error {
+			return c.fetchCalendar(ctx, login, s, sections&stats.SectionCalendarYear != 0)
+		}},
 		{stats.SectionLanguages, c.fetchLanguages},
 		{stats.SectionMonths, c.fetchMonths},
 	}
@@ -266,37 +297,54 @@ func (c *Client) Fetch(ctx context.Context, login string, sections stats.Section
 	return s, nil
 }
 
-// fetchTotal は直近1年の合計と、そのうち非公開リポジトリの分を取得する。
+// fetchTotal は直近1年の合計と種類別の件数を取得する。
+// 公開分だけの場合か splitPrivate が true の場合は、非公開リポジトリの分を種類別の件数から切り分ける。
 // トークンの権限によっては、非公開の活動が restrictedContributionsCount ではなく種類別の件数に入る。
-func (c *Client) fetchTotal(ctx context.Context, login string, s *stats.Stats) error {
+// 切り分けにはリポジトリ別の一覧を数え直す必要があり、1日の一覧が上限を超えると失敗するため、使わない場合は行わない。
+func (c *Client) fetchTotal(ctx context.Context, login string, s *stats.Stats, splitPrivate bool) error {
 	u, err := post[totalUser](ctx, c, totalQuery, map[string]any{"login": login})
 	if err != nil {
 		return err
 	}
 	cc := u.Collection
-	var year period
-	if weeks := cc.Calendar.Weeks; len(weeks) > 0 && len(weeks[0].Days) > 0 {
-		last := weeks[len(weeks)-1].Days
-		year = period{weeks[0].Days[0].Date.Time, last[len(last)-1].Date.Time}
-	}
-	private, err := c.countPrivate(ctx, login, cc.breakdown, year)
-	if err != nil {
-		return err
+	splitYear := func() (split, error) {
+		var year period
+		if weeks := cc.Calendar.Weeks; len(weeks) > 0 && len(weeks[0].Days) > 0 {
+			last := weeks[len(weeks)-1].Days
+			year = period{weeks[0].Days[0].Date.Time, last[len(last)-1].Date.Time}
+		}
+		pc := periodCounts{breakdown: cc.breakdown, Restricted: cc.Restricted}
+		pc.Calendar.Total = cc.Calendar.Total
+		return c.separate(ctx, login, pc, year)
 	}
 	if s.PublicOnly {
-		s.Total = cc.known() - private
+		r, err := splitYear()
+		if err != nil {
+			return err
+		}
+		s.Kinds = r.public
+		s.Total = s.Kinds.Sum()
 		return nil
 	}
-	s.Total = cc.Calendar.Total
-	s.Private = cc.Restricted + private
-
+	kinds, restricted, total := cc.kinds(), cc.Restricted, cc.Calendar.Total
+	if splitPrivate {
+		r, err := splitYear()
+		if err != nil {
+			return err
+		}
+		// 期間を分けて取得し直した場合も、すべての内訳が同じ取得結果からの値になる
+		kinds, restricted, total = r.public.Add(r.private), r.restricted, r.total
+		s.Private = r.restricted + r.private.Sum()
+	}
+	s.Total, s.Kinds, s.Restricted = total, kinds, restricted
 	// 合計には Discussion など種類別の件数がないものも含まれ、公開・非公開を確定できない
-	s.Unclassified = max(0, s.Total-cc.Restricted-cc.known())
+	s.Unclassified = max(0, total-restricted-kinds.Sum())
 	return nil
 }
 
 // fetchCalendar は直近1年の日別件数を取得する。
-func (c *Client) fetchCalendar(ctx context.Context, login string, s *stats.Stats) error {
+// 公開分だけの場合、wholeYear が false なら表示する週と連続活動日数に必要な日だけを、true なら直近 stats.YearDays 日と連続活動日数に必要な日を公開分に数え直す。
+func (c *Client) fetchCalendar(ctx context.Context, login string, s *stats.Stats, wholeYear bool) error {
 	u, err := post[calendarUser](ctx, c, calendarQuery, map[string]any{"login": login})
 	if err != nil {
 		return err
@@ -308,11 +356,14 @@ func (c *Client) fetchCalendar(ctx context.Context, login string, s *stats.Stats
 		}
 		s.Weeks = append(s.Weeks, days)
 	}
-	if !s.PublicOnly {
+	switch {
+	case !s.PublicOnly:
 		return nil
+	case wholeYear:
+		return c.keepPublicYear(ctx, login, s)
+	default:
+		return c.keepPublicDays(ctx, login, s)
 	}
-
-	return c.keepPublicDays(ctx, login, s)
 }
 
 // keepPublicDays は s.Weeks の件数を公開分だけに置き換える。
@@ -338,6 +389,45 @@ func (c *Client) keepPublicDays(ctx context.Context, login string, s *stats.Stat
 	return nil
 }
 
+// keepPublicYear は、直近 stats.YearDays 日の件数を公開分だけに置き換える。
+// それより前の日は結果に影響しないため、取得の失敗に影響されないよう、現在の連続活動が続いている日だけを数え直し、ほかは0件とする。
+// ほかのカードと日別データを共有するため、週の区切りは保ち、日は削らない。
+func (c *Client) keepPublicYear(ctx context.Context, login string, s *stats.Stats) error {
+	cut := max(0, len(s.Days())-stats.YearDays)
+	var older []*stats.Day
+	var recent [][]stats.Day
+	seen := 0
+	for _, w := range s.Weeks {
+		split := min(len(w), max(0, cut-seen))
+		for i := range split {
+			older = append(older, &w[i])
+		}
+		if split < len(w) {
+			recent = append(recent, w[split:])
+		}
+		seen += len(w)
+	}
+	if err := c.countPublicDays(ctx, login, recent); err != nil {
+		return err
+	}
+	before := make([]stats.Day, len(older))
+	for i, d := range older {
+		before[i] = *d
+		d.Count = 0
+	}
+	if len(older) == 0 || !(stats.Stats{Weeks: recent}).StreakReachesStart() {
+		return nil
+	}
+	streak, err := c.publicStreak(ctx, login, before)
+	if err != nil {
+		return err
+	}
+	for i, d := range streak {
+		older[len(older)-len(streak)+i].Count = d.Count
+	}
+	return nil
+}
+
 // publicStreak は、days の最後の日からさかのぼって公開分の活動が続いている日を、古い順に返す。
 // 途切れた日より前は結果に影響しないため、内訳を確定できない日があっても失敗しない。
 func (c *Client) publicStreak(ctx context.Context, login string, days []stats.Day) ([]stats.Day, error) {
@@ -358,11 +448,11 @@ func (c *Client) publicStreak(ctx context.Context, login string, days []stats.Da
 			return nil, err
 		}
 		day := periods[len(streak)]
-		private, err := c.countPrivate(ctx, login, b, day)
+		r, err := c.separate(ctx, login, periodCounts{breakdown: b}, day)
 		if err != nil {
 			return nil, err
 		}
-		count := b.known() - private
+		count := r.public.Sum()
 		if count == 0 {
 			break
 		}
@@ -416,38 +506,40 @@ func (c *Client) countPublic(ctx context.Context, login string, periods []period
 	}
 	counts := make([]int, len(list))
 	for i, b := range list {
-		private, err := c.countPrivate(ctx, login, b, periods[i])
+		r, err := c.separate(ctx, login, periodCounts{breakdown: b}, periods[i])
 		if err != nil {
 			return nil, err
 		}
-		counts[i] = b.known() - private
+		counts[i] = r.public.Sum()
 	}
 	return counts, nil
 }
 
-// countPrivate は p の期間の件数 b のうち、非公開リポジトリの件数を返す。
-// リポジトリ別の一覧は上限を超えた分を取得できないため、切れている場合は期間を半分に分けて数え直す。
-func (c *Client) countPrivate(ctx context.Context, login string, b breakdown, p period) (int, error) {
-	if n, ok := b.private(); ok {
-		return n, nil
+// separate は p の期間の件数 pc を、公開リポジトリと非公開リポジトリの分に種類別に分ける。
+// リポジトリ別の一覧は上限を超えた分を取得できないため、切れている場合は期間を半分に分けて取得し直す。
+// 取得し直した場合は、その間に活動が増えたり公開範囲が変わったりしても食い違わないよう、
+// 合計と種類の分からない非公開分も含め、すべて分けた期間の結果から求める。
+func (c *Client) separate(ctx context.Context, login string, pc periodCounts, p period) (split, error) {
+	if n, ok := pc.private(); ok {
+		return split{pc.kinds().Sub(n), n, pc.Restricted, pc.Calendar.Total}, nil
 	}
 	days := int(p.to.Sub(p.from) / (24 * time.Hour))
 	if days < 1 {
-		return 0, fmt.Errorf("cannot separate private activity: more than %d repositories on %s", listLimit, p.from.Format(time.DateOnly))
+		return split{}, fmt.Errorf("cannot separate private activity: more than %d repositories on %s", listLimit, p.from.Format(time.DateOnly))
 	}
 	middle := p.from.AddDate(0, 0, days/2)
 	halves := []period{{p.from, middle}, {middle.AddDate(0, 0, 1), p.to}}
-	list, err := fetchPeriods[breakdown](ctx, c, login, countFields, halves)
+	list, err := fetchPeriods[periodCounts](ctx, c, login, splitFields, halves)
 	if err != nil {
-		return 0, err
+		return split{}, err
 	}
-	sum := 0
+	var sum split
 	for i, half := range halves {
-		n, err := c.countPrivate(ctx, login, list[i], half)
+		r, err := c.separate(ctx, login, list[i], half)
 		if err != nil {
-			return 0, err
+			return split{}, err
 		}
-		sum += n
+		sum = sum.add(r)
 	}
 	return sum, nil
 }

@@ -61,7 +61,12 @@ func sample() stats.Stats {
 			s.Months[11-age].Count += count
 		}
 	}
+	// 非公開分は、標準の GITHUB_TOKEN では種類が分からない
 	s.Private = s.Total * 3 / 10
+	s.Restricted = s.Private
+	public := s.Total - s.Private
+	s.Kinds = stats.Kinds{PullRequests: public * 14 / 100, Issues: public * 6 / 100, Reviews: public * 7 / 100, Repositories: 9}
+	s.Kinds.Commits = public - s.Kinds.Sum()
 	s.Languages = []stats.Language{
 		{Name: "TypeScript", Weight: 31.4},
 		{Name: "Go", Weight: 22.8},

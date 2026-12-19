@@ -114,6 +114,30 @@ func TestFetchSeparatesPrivateActivity(t *testing.T) {
 	}
 }
 
+func TestFetchKinds(t *testing.T) {
+	tests := []struct {
+		name       string
+		publicOnly bool
+		kinds      stats.Kinds
+		restricted int
+	}{
+		{"非公開分を含む", false, stats.Kinds{Commits: 8, PullRequests: 6, Issues: 4, Reviews: 3, Repositories: 2}, 4},
+		{"公開分だけ", true, stats.Kinds{Commits: 3, PullRequests: 2, Issues: 1, Reviews: 1, Repositories: 1}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := newTestClient(t)
+			s, err := c.Fetch(t.Context(), "octocat", stats.SectionKinds, tt.publicOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Kinds != tt.kinds || s.Restricted != tt.restricted {
+				t.Errorf("Kinds, Restricted = %+v, %d, want %+v, %d", s.Kinds, s.Restricted, tt.kinds, tt.restricted)
+			}
+		})
+	}
+}
+
 func TestFetchLanguages(t *testing.T) {
 	c, _ := newTestClient(t)
 	s, err := c.Fetch(t.Context(), "octocat", stats.SectionLanguages, false)
@@ -192,6 +216,10 @@ func TestFetchRequestsOnlyNeededSections(t *testing.T) {
 		{"言語", stats.SectionLanguages, []string{"repositories", "repositories", "languages"}},
 		{"月別", stats.SectionMonths, []string{"months"}},
 		{"組み合わせ", stats.SectionCalendar | stats.SectionMonths, []string{"calendar", "months"}},
+		{"1年分の日別", stats.SectionCalendarYear, []string{"calendar"}},
+		{"種類別", stats.SectionKinds, []string{"total"}},
+		{"合計と種類別", stats.SectionTotal | stats.SectionKinds, []string{"total"}},
+		{"日別と1年分の日別", stats.SectionCalendar | stats.SectionCalendarYear, []string{"calendar"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -294,6 +322,116 @@ func TestFetchTotalKeepsUnknownContributionsUnclassified(t *testing.T) {
 				t.Errorf("リクエスト = %d 回, want 1", requests)
 			}
 		})
+	}
+}
+
+// repoList は、各リポジトリに1件ずつ活動したリポジトリ別の一覧を返す。
+func repoList(n int, private bool) string {
+	list := make([]string, n)
+	for i := range list {
+		list[i] = fmt.Sprintf(`{"repository":{"isPrivate":%t},"contributions":{"totalCount":1}}`, private)
+	}
+	return "[" + strings.Join(list, ",") + "]"
+}
+
+// splitServer は、2026-01-01 からの2日間の年間の集計と、期間を分けて取得し直したときの p0・p1 の応答を返すサーバーに接続するクライアントを返す。
+// 年間の集計は、種類別の件数などの項目 year と合計 total からなる。
+func splitServer(t *testing.T, year string, total int, p0, p1 string) *Client {
+	t.Helper()
+	yearPage := fmt.Sprintf(`{"data":{"user":{"contributionsCollection":{%s,`+
+		`"contributionCalendar":{"totalContributions":%d,"weeks":[{"contributionDays":[{"date":"2026-01-01"},{"date":"2026-01-02"}]}]}}}}}`, year, total)
+	halves := `{"data":{"user":{"p0":{` + p0 + `},"p1":{` + p1 + `}}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query string `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("リクエストを解釈できない: %v", err)
+		}
+		page := yearPage
+		if periodPattern.MatchString(req.Query) {
+			page = halves
+			// 応答は取得項目に関係なく値を返すため、取り直すときに合計と種類の分からない非公開分を問い合わせていることを確かめる
+			for _, field := range []string{"restrictedContributionsCount", "contributionCalendar { totalContributions }"} {
+				if !strings.Contains(req.Query, field) {
+					t.Errorf("期間を分けて取得し直すクエリに %q がない", field)
+				}
+			}
+		}
+		_, _ = io.WriteString(w, page)
+	}))
+	t.Cleanup(srv.Close)
+	return NewClient(srv.URL, "dummy")
+}
+
+// commits は、コミット数 n の件数と一覧を返す。一覧は上限で切る。
+func commits(n int, private bool) string {
+	return fmt.Sprintf(`"totalCommitContributions":%d,"commitContributionsByRepository":%s`, n, repoList(min(n, listLimit), private))
+}
+
+// calendar は、合計 total と、種類の分からない非公開分 restricted の項目を返す。
+func calendar(total, restricted int) string {
+	return fmt.Sprintf(`"restrictedContributionsCount":%d,"contributionCalendar":{"totalContributions":%d}`, restricted, total)
+}
+
+func TestFetchCountsFromSameResponse(t *testing.T) {
+	tests := []struct {
+		name       string
+		year       string // 年間の集計の種類別の件数と、種類の分からない非公開分
+		yearTotal  int
+		p0, p1     string // 期間を分けて取得し直したときの応答
+		publicOnly bool
+		kinds      stats.Kinds
+		total      int
+		public     int
+		private    int
+	}{
+		// 取得し直すまでに、非公開のIssueが1件増える
+		{"活動が増える・公開分だけ", commits(101, false), 101,
+			commits(51, false) + "," + calendar(51, 0), commits(50, false) + `,"totalIssueContributions":1,"issueContributionsByRepository":` + repoList(1, true) + "," + calendar(51, 0),
+			true, stats.Kinds{Commits: 101}, 101, 101, 0},
+		{"活動が増える・公開コミット", commits(101, false), 101,
+			commits(51, false) + "," + calendar(51, 0), commits(50, false) + `,"totalIssueContributions":1,"issueContributionsByRepository":` + repoList(1, true) + "," + calendar(51, 0),
+			false, stats.Kinds{Commits: 101, Issues: 1}, 102, 101, 1},
+		{"活動が増える・非公開コミット", commits(101, true), 101,
+			commits(51, true) + "," + calendar(51, 0), commits(50, true) + `,"totalIssueContributions":1,"issueContributionsByRepository":` + repoList(1, true) + "," + calendar(51, 0),
+			false, stats.Kinds{Commits: 101, Issues: 1}, 102, 0, 102},
+		// 合計111件のまま、トークンで読めなかった非公開の10件が公開になる
+		{"非公開から公開になる", commits(101, false) + "," + `"restrictedContributionsCount":10`, 111,
+			commits(51, false) + "," + calendar(51, 0), commits(60, false) + "," + calendar(60, 0),
+			false, stats.Kinds{Commits: 111}, 111, 111, 0},
+		// 合計111件のまま、公開の10件がトークンで読めない非公開になる
+		{"公開から非公開になる", commits(101, false) + "," + `"restrictedContributionsCount":10`, 111,
+			commits(51, false) + "," + calendar(51, 0), commits(40, false) + "," + calendar(60, 20),
+			false, stats.Kinds{Commits: 91}, 111, 91, 20},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := splitServer(t, tt.year, tt.yearTotal, tt.p0, tt.p1).Fetch(t.Context(), "octocat", stats.SectionTotal|stats.SectionKinds, tt.publicOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Kinds != tt.kinds || s.Total != tt.total || s.Public() != tt.public || s.Private != tt.private {
+				t.Errorf("Kinds, Total, Public, Private = %+v, %d, %d, %d, want %+v, %d, %d, %d",
+					s.Kinds, s.Total, s.Public(), s.Private, tt.kinds, tt.total, tt.public, tt.private)
+			}
+		})
+	}
+}
+
+func TestFetchKindsIgnoresListLimit(t *testing.T) {
+	// 非公開分を切り分けないなら、1日に上限を超える数のリポジトリで活動していても種類別の件数を取得できる
+	c := fakeCommits(t, "2026-01-01", []int{100}, []int{1})
+	s, err := c.Fetch(t.Context(), "octocat", stats.SectionKinds, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Kinds.Commits != 101 || s.Total != 101 || s.Private != 0 {
+		t.Errorf("Commits, Total, Private = %d, %d, %d, want 101, 101, 0", s.Kinds.Commits, s.Total, s.Private)
+	}
+	// 合計も必要なら、従来どおり切り分けに失敗する
+	if _, err := c.Fetch(t.Context(), "octocat", stats.SectionTotal|stats.SectionKinds, false); err == nil {
+		t.Error("合計の取得でエラーにならない")
 	}
 }
 
@@ -435,6 +573,63 @@ func TestFetchPublicCalendarReadsOnlyNeededDays(t *testing.T) {
 		}
 		overLimit(public, private, shown-1)
 		if _, err := fetch(t, public, private); err == nil {
+			t.Error("エラーにならない")
+		}
+	})
+	t.Run("1年分を指定したら表示範囲より前の日も数え直す", func(t *testing.T) {
+		public, private := make([]int, days), make([]int, days)
+		// 直近365日に入り、表示範囲より前の日
+		for i := 10; i < 20; i++ {
+			public[i], private[i+20] = 1, 1
+		}
+		public[days-1] = 1
+		s, err := fakeCommits(t, "2025-12-14", public, private).Fetch(t.Context(), "octocat", stats.SectionCalendar|stats.SectionCalendarYear, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Weeks) != 53 || s.LongestStreak() != 10 || s.ActiveDays() != 11 || s.Streak() != 1 {
+			t.Errorf("週数, LongestStreak, ActiveDays, Streak = %d, %d, %d, %d, want 53, 10, 11, 1", len(s.Weeks), s.LongestStreak(), s.ActiveDays(), s.Streak())
+		}
+	})
+	// 53週分のうち、直近365日より前の日
+	older := days - stats.YearDays
+	t.Run("1年分を指定しても直近365日より前の日は影響しない", func(t *testing.T) {
+		public, private := make([]int, days), make([]int, days)
+		for i := range older {
+			overLimit(public, private, i)
+		}
+		public[days-1] = 1
+		s, err := fakeCommits(t, "2025-12-14", public, private).Fetch(t.Context(), "octocat", stats.SectionCalendarYear, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Weeks) != 53 || len(s.Days()) != days || s.Streak() != 1 || s.ActiveDays() != 1 {
+			t.Errorf("週数, 日数, Streak, ActiveDays = %d, %d, %d, %d, want 53, %d, 1, 1", len(s.Weeks), len(s.Days()), s.Streak(), s.ActiveDays(), days)
+		}
+	})
+	t.Run("1年分を指定して連続が直近365日を超えたらさかのぼる", func(t *testing.T) {
+		public, private := make([]int, days), make([]int, days)
+		for i := 2; i < days; i++ {
+			public[i] = 1
+		}
+		private[1] = 1 // 非公開だけの日は連続に含めない
+		overLimit(public, private, 0)
+		s, err := fakeCommits(t, "2025-12-14", public, private).Fetch(t.Context(), "octocat", stats.SectionCalendar|stats.SectionCalendarYear, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Streak() != days-2 || s.LongestStreak() != days-2 || s.Days()[1].Count != 0 {
+			t.Errorf("Streak, LongestStreak, 2日目 = %d, %d, %d, want %d, %d, 0", s.Streak(), s.LongestStreak(), s.Days()[1].Count, days-2, days-2)
+		}
+		if got := s.RecentWeeks(stats.ActivityWeeks); len(got) != stats.ActivityWeeks || len(got[len(got)-1]) != 7 {
+			t.Errorf("activity の週の区切りが崩れている: %d 週", len(got))
+		}
+	})
+	t.Run("1年分を指定したら直近365日の日を確定できなければエラーにする", func(t *testing.T) {
+		public, private := make([]int, days), make([]int, days)
+		overLimit(public, private, older)
+		_, err := fakeCommits(t, "2025-12-14", public, private).Fetch(t.Context(), "octocat", stats.SectionCalendarYear, true)
+		if err == nil {
 			t.Error("エラーにならない")
 		}
 	})

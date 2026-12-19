@@ -59,6 +59,8 @@ func All() []Card {
 		{"languages", stats.SectionLanguages, Languages},
 		{"activity", stats.SectionCalendar, Activity},
 		{"monthly", stats.SectionMonths, Monthly},
+		{"breakdown", stats.SectionKinds, Breakdown},
+		{"streak", stats.SectionCalendarYear, Streak},
 	}
 }
 
@@ -110,6 +112,14 @@ func outlined(fillColor, strokeColor string) string {
 	return fmt.Sprintf(`fill="%s" stroke="%s"`, fillColor, strokeColor)
 }
 
+// quantity は件数と、それに合わせて単数形か複数形にした名詞を返す。英語の慣例に合わせ、0は複数形にする。
+func quantity(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
 // scope は、公開分だけの集計であることを補足に付け加える。
 func scope(s stats.Stats, note string) string {
 	if s.PublicOnly {
@@ -142,13 +152,13 @@ func Contributions(s stats.Stats, t Theme) ([]byte, error) {
 	c.rect(0, 0, width, 2, `fill="url(#edge)"`)
 	if s.PublicOnly {
 		// 内訳を示す必要がないため、数字を全幅に広げる
-		c.heading("CONTRIBUTIONS", "年間貢献総数", scope(s, "Last 365 days"))
+		c.heading("CONTRIBUTIONS", "年間貢献総数", scope(s, "Last year"))
 		c.raw("%s", countStyle())
 		c.sevenSegment(margin, 82, width-2*margin, 146, s.Total, 4)
-		return c.render("Contributions", fmt.Sprintf("%d public contributions in the last year.", s.Total))
+		return c.render("Contributions", quantity(s.Total, "public contribution", "public contributions")+" in the last year.")
 	}
-	note := "Last 365 days"
-	desc := fmt.Sprintf("%d contributions in the last year (%d public, %d private", s.Total, s.Public(), s.Private)
+	note := "Last year"
+	desc := fmt.Sprintf("%s in the last year (%d public, %d private", quantity(s.Total, "contribution", "contributions"), s.Public(), s.Private)
 	if s.Unclassified > 0 {
 		note += fmt.Sprintf(" · %d unclassified", s.Unclassified)
 		desc += fmt.Sprintf(", %d unclassified", s.Unclassified)
@@ -235,5 +245,6 @@ func Activity(s stats.Stats, t Theme) ([]byte, error) {
 	stat(176, "最大", "PEAK", peak, t.accent)
 	stat(330, "連続", "STREAK", s.Streak(), colorInk)
 	return c.render("Activity",
-		describe(s, fmt.Sprintf("%d contributions in the last %d weeks, peak %d per day, current streak %d days.", total, len(weeks), peak, s.Streak())))
+		describe(s, fmt.Sprintf("%s in the last %s, peak %d per day, current streak %s.",
+			quantity(total, "contribution", "contributions"), quantity(len(weeks), "week", "weeks"), peak, quantity(s.Streak(), "day", "days"))))
 }

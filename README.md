@@ -9,6 +9,8 @@ A GitHub Action that turns your GitHub contributions and language stats into SVG
   <img src="docs/activity.svg" width="49%" alt="Activity">
   <img src="docs/languages.svg" width="49%" alt="Language composition">
   <img src="docs/contributions.svg" width="49%" alt="Contributions">
+  <img src="docs/breakdown.svg" width="49%" alt="Breakdown">
+  <img src="docs/streak.svg" width="49%" alt="Streak">
 </p>
 
 The images above are samples made with fictional data.
@@ -21,12 +23,14 @@ The images above are samples made with fictional data.
 | `languages.svg` | Calculates each language’s share of bytes in repositories with language data, then averages those shares with equal weight per repository. The dial shows the top seven languages and the combined share of the rest, with one tick per percentage point. |
 | `activity.svg` | Daily contributions over the last 18 weeks. Each column is a week, with Sunday at the top. |
 | `monthly.svg` | Contributions per month over the last 12 months, including the current one. Months follow UTC, and `NOW` on the right shows the current month so far. |
+| `breakdown.svg` | Contributions in the last year by type: commits, pull requests, issues, reviews, and new repositories. Private contributions the token cannot read, whose type is unknown, are grouped as `PRIVATE`, and contributions without a per-type count, such as discussions, as `OTHER`. |
+| `streak.svg` | The current streak of consecutive active days, the longest streak in the last 365 days, and the number of active days. The strip below lays out the last 365 days, with the longest streak in the accent color and the current streak in red. If the current streak began before the last 365 days, the card shows `streak began earlier`, and the longest streak counts all of its days, so it can exceed the number of active days. If the streak continues back to the first day the action can read, the card shows `streak may be longer`, because earlier days are not checked. |
 
 Language statistics cover repositories owned by the target user, excluding forks.
 
 ### What the cards make public
 
-Anyone can view SVGs published to a public repository. If GitHub returns private contributions, `contributions.svg` shows the annual private count, and `activity.svg` and `monthly.svg` include those contributions in their daily and monthly totals. The counts available to the action depend on your [GitHub profile visibility settings](https://docs.github.com/en/graphql/reference/users#contributionscollection). If your profile does not show private contributions, they are not included in the counts.
+Anyone can view SVGs published to a public repository. If GitHub returns private contributions, `contributions.svg` shows the annual private count, and `activity.svg`, `monthly.svg`, and `streak.svg` include them in their daily and monthly counts. In `breakdown.svg`, private contributions of a known type are included in each type’s count, and the rest are shown as `PRIVATE`. The counts depend on your [GitHub profile visibility settings](https://docs.github.com/en/graphql/reference/users#contributionscollection) and on the permissions of the token used to read them. Even if your profile does not show private contributions, activity in private repositories the token can read is included. The built-in `GITHUB_TOKEN` that the action uses for counts can read only the repository running the workflow, but when you [generate the cards locally](#running-locally) with a token such as `gh auth token`, activity in every private repository that token can read is included. To reliably exclude private repositories, use `public-only`.
 
 If the token set in `token` can access private repositories owned by the target user, `languages.svg` includes their languages in the breakdown. The SVGs expose aggregate statistics without repository names. To preview the output before sharing it, [generate the cards locally](#running-locally) or set `branch: ""` in the action and inspect the output in a later step.
 
@@ -113,6 +117,10 @@ By default, cards include any private data the action can retrieve. To exclude i
 ```
 
 These cards are labeled `public only`. The `contributions` card shows only the public count, without the public and private split. Contributions that the API does not identify as public, such as discussions, are excluded.
+
+The `breakdown` card shows only the per-type counts confirmed to be in public repositories, without `PRIVATE` or `OTHER`.
+
+When `streak` is public only, every active day in the last 365 days is recounted one by one, which takes more API calls. Earlier days are recounted only while the current streak continues. If you contributed to more than 100 repositories with the same kind of activity on a recounted day, the public count for that day cannot be determined and the run fails.
 
 ### Changing the accent color
 
